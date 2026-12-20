@@ -3,6 +3,7 @@
 Follows a first packet and its reply from every user VLAN to every other VLAN,
 the DMZ, the Internet and the WAN routers, through each ACL on the path.
 It models ACLs only, not routing, NAT or IPsec, so it complements live tests.
+It also checks that both ends of each link match and that every device is hardened.
 
 Usage: python tools/verify_policy.py [--matrix]
 """
@@ -12,7 +13,7 @@ import os
 import re
 import sys
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "configs")
+ROOT = os.environ.get("SKYSHIELD_CONFIGS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "configs")
 PORT = {"domain": 53, "www": 80, "smtp": 25, "pop3": 110, "ftp": 21, "bootpc": 68,
         "bootps": 67, "isakmp": 500}
 num = lambda p: PORT.get(p) or int(p)
@@ -114,6 +115,41 @@ def consistency():
     if len(set(psk.values())) != len(psk) // 2:
         bad.append("a pre-shared key is reused on more than one link")
     return bad, len([n for n in ends if n.startswith("172.31.")])
+
+
+def hardening():
+    """Check the management and access-port settings every device must have."""
+    bad = []
+    for f in glob.glob(os.path.join(ROOT, "*", "*.cfg")):
+        h = os.path.basename(f)[:-4]
+        t = open(f, encoding="utf8").read()
+        need = lambda rx, what: None if re.search(rx, t, re.M) else bad.append(f"{h}: {what}")
+        if h.startswith("ISP"):
+            continue   # the simulated Internet provider is outside our control
+        if t.startswith("ASA") or "ASA Version" in t:
+            need(r"^ssh 10\.10\.60\.0 255\.255\.255\.240 ", "SSH is not limited to the SOC")
+            need(r"^ntp authenticate", "NTP is not authenticated")
+            if len(re.findall(r"^ssh \d", t, re.M)) != 1 or re.search(r"^telnet \d", t, re.M):
+                bad.append(f"{h}: management is open to more than the SOC")
+            continue
+        need(r"^enable secret", "no enable secret")
+        for vty in re.findall(r"^line vty .*\n((?: .*\n)+)", t, re.M):
+            if "transport input none" not in vty and ("transport input ssh" not in vty or "access-class 10 in" not in vty):
+                bad.append(f"{h}: remote login is not limited to SSH from the SOC")
+        if "DMZ" not in h:
+            need(r"^logging 10\.10\.50\.13", "logs are not sent to the central server")
+            need(r"^ntp authenticate", "NTP is not authenticated")
+            need(r"^aaa authentication login default group tacacs\+ local", "logins do not use TACACS+")
+        if "RTR" in h or "CORE" in h:
+            need(r"^login block-for", "no login lockout")
+            need(r"^login on-failure log", "failed logins are not logged")
+        for name, body in re.findall(r"^interface ((?:Fast|Gigabit)\S+)\n((?: .*\n)+)", t, re.M):
+            if re.search(r"^ description TO \S*-FW-", body, re.M):
+                continue   # uplink to a firewall, not a user port
+            user = "switchport mode access" in body and " shutdown\n" not in body.replace("violation shutdown\n", "")
+            if user and not ("switchport port-security\n" in body and "bpduguard enable" in body):
+                bad.append(f"{h}: {name} is a live access port without port security or BPDU guard")
+    return bad
 
 
 def hit(dev, iface, p):
@@ -258,6 +294,7 @@ def check():
 def main():
     global WAN
     bad, links = consistency()
+    bad += hardening()
     for WAN in ("wan1", "wan2"):
         bad += [f"via {WAN}: {b}" for b in check()]
     print(f"{len(VLANS)} VLANs on both HQ paths and {links} encrypted links checked: {len(bad)} problem(s)")

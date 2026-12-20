@@ -2,6 +2,8 @@
 
 # SKYSHIELD Defence Network
 
+[![Check network policy](https://github.com/krnlbash/skyshield-defence-network/actions/workflows/check.yml/badge.svg)](https://github.com/krnlbash/skyshield-defence-network/actions/workflows/check.yml)
+
 A hardened military-style network built in Cisco Packet Tracer 9.0.1: an air headquarters and five sites, joined by an encrypted WAN, with a firewall at every site. All names and sites are fictional.
 
 ![Topology](docs/images/topology.png)
@@ -24,6 +26,7 @@ A hardened military-style network built in Cisco Packet Tracer 9.0.1: an air hea
 - Two HQ WAN routers with automatic failover
 - A VLAN per role, with default-deny rules for sensitive units
 - SSH from the security operations centre only, with TACACS+, syslog and authenticated NTP
+- Login lockout on routers and core switches, with failed logins sent to the central log
 - Port security, DHCP snooping and BPDU guard on user ports, tested with rogue devices
 - A simulated Internet and attacker PC to demonstrate it
 
@@ -45,7 +48,8 @@ Open `SKYSHIELD-Defence-Network.pkt` in Packet Tracer 9.0.1 or later. Press fast
 |---|---|
 | `SKYSHIELD-Defence-Network.pkt` | The Packet Tracer project |
 | `configs/` | Configuration of each router, switch and firewall, by site |
-| `tools/verify_policy.py` | Checks the access policy, link keys and VLANs in the configs (Python 3.8+) |
+| `tools/verify_policy.py` | Checks the access policy, link keys, VLANs and device hardening in the configs (Python 3.8+) |
+| `tools/test_verify_policy.py` | Plants faults in a copy of the configs and confirms the checker finds them |
 | [docs/addressing-plan.md](docs/addressing-plan.md) | VLANs, subnets, servers, WAN links |
 | [docs/security-design.md](docs/security-design.md) | Controls, access matrix, workarounds and limits |
 | [docs/test-results.md](docs/test-results.md) | What was tested, and what was not |
