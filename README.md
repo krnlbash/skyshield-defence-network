@@ -39,8 +39,8 @@ Open `SKYSHIELD-Defence-Network.pkt` in Packet Tracer 9.0.1 or later. Press fast
 | Document | What it is |
 |---|---|
 | [Presentation](docs/SKYSHIELD-Presentation.pdf) ([PowerPoint](docs/SKYSHIELD-Presentation.pptx)) | 16 slides with speaker notes |
-| [Project report](docs/SKYSHIELD-Project-Report.pdf) ([Word](docs/SKYSHIELD-Project-Report.docx)) | Design, testing, problems and limits |
-| [Study guide](docs/SKYSHIELD-Study-Guide.pdf) ([Word](docs/SKYSHIELD-Study-Guide.docx)) | Each concept explained, with labs, questions and answers |
+| [Project report](docs/SKYSHIELD-Project-Report.pdf) | Design, testing, problems and limits |
+| [Study guide](docs/SKYSHIELD-Study-Guide.pdf) | Each concept explained, with labs, questions and answers |
 
 ## Contents
 
