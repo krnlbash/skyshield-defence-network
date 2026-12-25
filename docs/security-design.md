@@ -37,19 +37,20 @@
 
 `python tools/verify_policy.py` checks this matrix, the link keys and the hardening of every device against the configuration files. GitHub runs it on every push.
 
-## If an HQ router, firewall or core switch fails
+## If an HQ router, firewall or switch fails
 
 Normally everything uses `HQ-RTR-01`, `HQ-FW-01` and `HQ-CORE-01`. The standby devices take over, and hand back, without any action.
 
 | Failure | What happens |
 |---|---|
 | `HQ-RTR-01` | `HQ-RTR-02` always advertises HQ, but with a worse OSPF metric (100). Once `HQ-RTR-01` is gone, sites use it. |
-| `HQ-CORE-01` | `HQ-CORE-02` takes over the shared gateway address of every VLAN (HSRP), so PCs change nothing. It also hands out addresses from its own half of each range. It sends Internet traffic through `HQ-FW-02`, and traffic to other sites through `HQ-FW-01`. |
+| `HQ-CORE-01` | `HQ-CORE-02` takes over the shared gateway address of every VLAN (HSRP), so PCs change nothing. It also hands out addresses from its own half of each range. It sends Internet traffic through `HQ-FW-02`, and traffic to other sites through `HQ-FW-01`. The standby servers, which are connected to it, are used. |
+| `HQ-SRV-SW-01` | The main servers disappear from `HQ-CORE-01`, so it follows the route that `HQ-CORE-02` announces for the standby servers. They have the same addresses, so nobody changes anything. |
 | `HQ-FW-01` | Both core switches and `HQ-RTR-02` hold a backup route to the failed firewall's address that leads to `HQ-FW-02`. Every route that pointed at the old firewall follows it. `HQ-RTR-01` passes its traffic to `HQ-RTR-02`. |
 
 HQ traffic can take six paths: either core switch, combined with either router through `HQ-FW-01`, or with `HQ-FW-02`. Each firewall port and both core switches apply the same rules, and the checker tests all six.
 
-`HQ-FW-02` does not share live sessions with `HQ-FW-01`, so open connections must be started again. The public website is attached to `HQ-FW-01` only and goes offline with it.
+`HQ-FW-02` does not share live sessions with `HQ-FW-01`, so open connections must be started again. The standby servers are separate copies: mail, files and logs saved on them during an outage are not copied back. The public website is attached to `HQ-FW-01` only and goes offline with it.
 
 If a base stays cut off after a router returns, its router is holding an old encryption key. On that base's router, enter `interface Serial0/0/0`, `no crypto map`, then `crypto map CM-HQ`. This was needed once, after several outages in a row.
 
@@ -66,6 +67,9 @@ These rules exist because the simulated ASA behaves differently from real hardwa
 7. **Both HQ routers use the same MAC address towards HQ-FW-01.** The simulated ASA remembers which MAC address each remote PC was behind and has no command to clear that. Without a shared address, it kept sending replies to `HQ-RTR-02` after `HQ-RTR-01` returned, and traffic stayed dead. The two core switches share one for the same reason.
 8. **Backup routes point at the next hop, not at a port.** Packet Tracer refuses a route with both a port and a distance, and a route with only a port makes it ask the firewall for addresses the firewall will not answer for.
 9. **HQ and Internet traffic share one IPsec agreement.** Each link has two encryption rules. The first rule used to match only HQ traffic, so Internet traffic needed a second agreement on the same link. After a failover that one sometimes never completed, and the bases lost the Internet while HQ still answered. The end farther from HQ now lists its outbound rule first, which covers both.
+10. **Standby servers instead of a second network card.** Real servers are often connected to two switches. A simulated server keeps using its first card even when that cable is dead, so a complete second set of servers is used instead.
+11. **The two server sets use different network addresses, `10.10.50.8/29` and `10.10.50.0/28`.** Packet Tracer ignores a learned route that starts at the same address as its own network. With `/28` and `/27`, `HQ-CORE-02` used the standby servers all the time, and its failed logins never reached the main log.
+12. **Replies from the standby servers can return through a different port of HQ-FW-01** than the request used. The simulated ASA accepts that. A real one needs both ports in one traffic zone.
 
 ## Known limits
 
@@ -79,7 +83,8 @@ These rules exist because the simulated ASA behaves differently from real hardwa
 - The firewalls use local accounts, not TACACS+.
 - Every router and switch shares one enable password and one break-glass account.
 - OSPF uses MD5, and OSPF packets themselves travel outside IPsec. They are authenticated, not encrypted.
-- `HQ-ACC-01` and `HQ-SRV-SW-01` are the single points left at HQ: every HQ PC and every server hangs off one of them. Each base also has one firewall, router and core switch, so a failure there takes that base down.
+- `HQ-ACC-01` is the single switch left at HQ: every HQ PC is connected to it. Each base also has one firewall, router and core switch, so a failure there takes that base down.
+- **An HQ PC sometimes gets no address when the file is opened.** If its first 802.1X login is lost while the network starts, the switch waits a minute before the next one, and the PC may stop asking for an address first. Run `ipconfig /renew` on it. The simulated switch has no setting for this wait.
 - Only the failure of a whole HQ device was tested, not of single cables inside HQ.
 - A base reaches the Internet through HQ, so it loses Internet if HQ is down.
 - FTP, HTTP and POP3 are clear text inside the LAN. They are encrypted between sites.

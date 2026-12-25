@@ -29,6 +29,8 @@ FAULTS = [   # what is broken, file, text to find, replacement, words expected i
     ("hole on the standby core switch only", "HQ-CORE-02", "ip access-list extended INTELLIGENCE-IN\n", "ip access-list extended INTELLIGENCE-IN\n permit ip any any\n", "via HQ-CORE-02"),
     ("HQ and Internet traffic split over two IPsec agreements", "SAB-RTR-01", "VPN-H2\n permit ip 10.0.0.0 0.255.255.255 any\n", "VPN-H2\n permit ip any 10.0.0.0 0.255.255.255\n", "must cover HQ and Internet traffic together"),
     ("standby core switch missing from one gateway", "HQ-CORE-02", " standby 30 ip 10.10.30.1\n", "", "VLAN 30 does not share its gateway"),
+    ("standby servers preferred over the main ones", "HQ-CORE-02", " ip address 10.10.50.9 255.255.255.240\n", " ip address 10.10.50.9 255.255.255.248\n", "must announce the main servers"),
+    ("hole for the standby servers only", "HQ-CORE-02", "ip access-list extended SERVERS-IN\n", "ip access-list extended SERVERS-IN\n permit ip any any\n", "via HQ-CORE-02"),
     ("both core switches hand out the same addresses", "HQ-CORE-02", "ip dhcp excluded-address 10.10.20.1 10.10.20.9\n", "ip dhcp excluded-address 10.10.20.1 10.10.20.4\n", "could hand out the same address"),
 ]
 

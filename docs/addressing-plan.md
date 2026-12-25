@@ -13,13 +13,13 @@ At HQ the two core switches split each range: `HQ-CORE-01` hands out `.5` to `.9
 | 20 | OPERATIONS | 10.10.20.0/26 | 10.10.20.1 |
 | 30 | INTELLIGENCE | 10.10.30.0/28 | 10.10.30.1 |
 | 40 | LOGISTICS | 10.10.40.0/26 | 10.10.40.1 |
-| 50 | SERVERS | 10.10.50.0/28 | 10.10.50.1 |
+| 50 | SERVERS | 10.10.50.0/28 | 10.10.50.9 |
 | 60 | SOC | 10.10.60.0/28 | 10.10.60.1 |
 | 70 | WELFARE-WIFI | 10.10.70.0/25 | 10.10.70.1 |
 | 99 | MGMT | 10.10.99.0/28 | 10.10.99.1 |
 | - | HQ links | see below | |
 
-The two core switches share each gateway address with HSRP. Their own addresses are `.2` (`HQ-CORE-01`) and `.3` (`HQ-CORE-02`), or `.4` and `.5` in VLAN 99. From the SOC, manage them at `10.10.60.2` and `10.10.60.3`.
+The two core switches share each gateway address with HSRP. Their own addresses are `.2` (`HQ-CORE-01`) and `.3` (`HQ-CORE-02`), or `.4` and `.5` in VLAN 99. VLAN 50 is different: each core switch has its own set of servers, and is `.9` for that set. From the SOC, manage them at `10.10.60.2` and `10.10.60.3`.
 
 ## FAB - Falcon Air Base (`10.20.0.0/16`)
 
@@ -93,6 +93,7 @@ The two core switches share each gateway address with HSRP. Their own addresses 
 | HQ-SRV-FILES | 10.10.50.12 | FTP |
 | HQ-SRV-AAA | 10.10.50.13 | TACACS+, NTP, Syslog |
 | HQ-SRV-NAC | 10.10.50.14 | RADIUS for 802.1X port login |
+| HQ-SRV2-INTRANET, MAIL, FILES, AAA, NAC | The same five addresses | Standby copies, used when the main set is unreachable |
 | DMZ-PUBLIC-WEB | 172.16.10.10 (public 203.0.113.3) | HTTP, HTTPS |
 | INET-SRV | 198.51.100.10 | Simulated Internet web and DNS |
 | THREAT-PC | 198.51.100.66 | Simulated attacker |
@@ -113,6 +114,10 @@ The two core switches share each gateway address with HSRP. Their own addresses 
 | ISP - HQ-FW-02 (outside) | 203.0.113.8/29 | .9 | .10 |
 
 Manage HQ-RTR-02 at `10.10.254.10`, not `.14`: replies from `.14` would return by a different path and be dropped. Manage HQ-FW-02 at `10.10.254.18`.
+
+The core switches tell each other over OSPF which servers they have. `HQ-CORE-01` announces the main set as `10.10.50.8/29` and `HQ-CORE-02` the standby set as `10.10.50.0/28`. The longer prefix wins, so the main set is used whenever it is up.
+Switches in VLAN 99: `HQ-ACC-01` is `.2`, `HQ-SRV-SW-01` is `.3`, `HQ-SRV-SW-02` is `.6`.
+
 Both WAN routers use MAC address `0200.5ec0.0001` towards HQ-FW-01, and both core switches use `0200.5ec0.0002`.
 Through HQ-RTR-02 and HQ-FW-01, Internet traffic is translated to `172.31.255.1`.
 

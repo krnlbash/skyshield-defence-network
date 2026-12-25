@@ -62,7 +62,7 @@ def load():
                 iface = m[1]
             elif m := re.match(r" description (\S+)$", l):
                 name = m[1]
-            elif (m := re.match(r" ip address (\S+) (\S+)", l)) and iface and iface.startswith("Vlan") and "CORE" in h:
+            elif (m := re.match(r" ip address (\S+) (\S+)", l)) and iface and iface.startswith("Vlan") and "CORE" in h and (h, iface) not in (("HQ-CORE-01", "Vlan50"),):   # the standby copy holds the whole server subnet
                 vlans[h[:3].strip("-"), int(iface[4:])] = (name, ip.ip_network(f"{m[1]}/{m[2]}", False))
             elif m := re.match(r" ip access-group (\S+) in", l):
                 bind[h, iface] = m[1]
@@ -127,7 +127,7 @@ def consistency():
 
 def hardening():
     """Check the management and access-port settings every device must have."""
-    bad, macs, hsrp = [], {"RTR": set(), "CORE": set()}, {}
+    bad, macs, hsrp, servers = [], {"RTR": set(), "CORE": set()}, {}, {}
     for f in glob.glob(os.path.join(ROOT, "*", "*.cfg")):
         h = os.path.basename(f)[:-4]
         t = open(f, encoding="utf8").read()
@@ -136,6 +136,9 @@ def hardening():
         if h.startswith("HQ-CORE"):
             hsrp[h] = re.findall(r"^interface (Vlan\d+)\n(?: .*\n)*? standby \d+ ip (\S+)", t, re.M)
             pools = re.findall(r"^ip dhcp excluded-address (\S+) (\S+)", t, re.M)
+            servers[h] = (re.search(r"^interface Vlan50\n(?: .*\n)*? ip address (\S+ \S+)", t, re.M) or [None, ""])[1]
+            if not re.search(r"^ network 10\.10\.50\.9 0\.0\.0\.0 area 0", t, re.M):
+                bad.append(f"{h}: does not tell the other core switch about its servers")
             hsrp[h, "dhcp"] = [(val(a), val(b)) for a, b in pools]
         need = lambda rx, what: None if re.search(rx, t, re.M) else bad.append(f"{h}: {what}")
         if h.startswith("ISP"):
@@ -169,15 +172,17 @@ def hardening():
         if len(m) != 1:
             bad.append(f"HQ-{k}-01 and HQ-{k}-02 must share one MAC address, or HQ-FW-01 loses them after a failover")
     for (s, v), (_, n) in VLANS.items():
-        if s != "HQ":
+        if s != "HQ" or v == 50:   # each core switch has its own set of servers, so VLAN 50 is not shared
             continue
         for h in ("HQ-CORE-01", "HQ-CORE-02"):
             if (f"Vlan{v}", str(n.network_address + 1)) not in hsrp[h]:
                 bad.append(f"{h}: VLAN {v} does not share its gateway address with the other core switch")
-        if v not in (50, 99):
+        if v != 99:
             free = [{a for a in map(val, n.hosts()) if not any(x <= a <= y for x, y in hsrp[h, "dhcp"])} for h in ("HQ-CORE-01", "HQ-CORE-02")]
             if free[0] & free[1] or not all(free):
                 bad.append(f"HQ VLAN {v}: the two core switches could hand out the same address")
+    if servers != {"HQ-CORE-01": "10.10.50.9 255.255.255.248", "HQ-CORE-02": "10.10.50.9 255.255.255.240"}:
+        bad.append("HQ-CORE-01 must announce the main servers with a longer mask than HQ-CORE-02 uses for the standby set")
     return bad
 
 
