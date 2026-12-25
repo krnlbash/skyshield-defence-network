@@ -4,7 +4,9 @@
 
 [![Check network policy](https://github.com/krnlbash/skyshield-defence-network/actions/workflows/check.yml/badge.svg)](https://github.com/krnlbash/skyshield-defence-network/actions/workflows/check.yml)
 
-A hardened military-style network built in Cisco Packet Tracer 9.0.1: an air headquarters and five sites, joined by an encrypted WAN, with a firewall at every site. All names and sites are fictional.
+A network for a made-up air force, built in Cisco Packet Tracer 9.0.1. It has a headquarters and five sites joined by an encrypted WAN, with a firewall at each one.
+
+It's a simulation, not a real deployment, and every name and site in it is fictional. 22 of the 24 live tests passed. The two that failed come down to Packet Tracer's limits, and they're written up in the [test results](docs/test-results.md).
 
 ![Topology](docs/images/topology.png)
 
@@ -19,7 +21,7 @@ A hardened military-style network built in Cisco Packet Tracer 9.0.1: an air hea
 | RAB | Raptor Air Base | Fighter operations, 2nd wing |
 | VEC | Vulcan Aerospace Engineering Complex | Aircraft, UAV, radar, air defence and weapons manufacture, repair and rebuild |
 
-## Highlights
+## What's in it
 
 - Six Cisco ASA 5506-X firewalls and a separate DMZ
 - IPsec AES-256 on all 11 WAN links, with automatic rerouting over OSPF
@@ -28,13 +30,13 @@ A hardened military-style network built in Cisco Packet Tracer 9.0.1: an air hea
 - SSH from the security operations centre only, with TACACS+, syslog and authenticated NTP
 - Login lockout on routers and core switches, with failed logins sent to the central log
 - Port security, DHCP snooping and BPDU guard on user ports, tested with rogue devices
-- A simulated Internet and attacker PC to demonstrate it
+- A simulated Internet and an attacker PC to test it with
 
 ## Open it
 
 Open `SKYSHIELD-Defence-Network.pkt` in Packet Tracer 9.0.1 or later. Press fast forward a few times, then follow the [demo guide](docs/demo-guide.md). The first few pings or DNS lookups to any new destination time out; this is normal.
 
-## Learn from it
+## Documents
 
 | Document | What it is |
 |---|---|
