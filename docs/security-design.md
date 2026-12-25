@@ -4,13 +4,14 @@
 
 | Layer | Control |
 |---|---|
-| Internet edge | ASA 5506-X, default deny. Only HTTP and HTTPS to the DMZ web server are allowed in. Every site uses this one Internet exit. |
+| Internet edge | ASA 5506-X, default deny. Only HTTP and HTTPS to the DMZ web server are allowed in. Every site leaves through HQ. |
 | DMZ | Public server on its own interface. It cannot open connections to any `10.0.0.0/8` network. |
 | Site edge | Every site has its own ASA 5506-X between its WAN router and its LAN. |
 | WAN | IPsec on every link: AES-256, SHA HMAC, DH group 5, PFS, a different pre-shared key per link. WAN ACLs accept only ESP, IKE and OSPF from the known peer. |
 | Routing | OSPF with MD5 authentication, a different key per link, passive by default. |
 | Segmentation | One VLAN per role, filtered inbound at the core switch. |
-| Access ports | Port security, DHCP snooping, BPDU guard, storm control. Dynamic ARP inspection is configured, but Packet Tracer does not enforce it. Unused ports are shut down in VLAN 999. |
+| Port login | 802.1X on the five HQ user ports. A PC gets no network until its login is accepted by a separate RADIUS server. |
+| Access ports | Port security, DHCP snooping, BPDU guard, storm control. The core switch refuses addresses that DHCP does not hand out. Dynamic ARP inspection is configured, but Packet Tracer does not enforce it. Unused ports are shut down in VLAN 999. |
 | Trunks | No DTP, explicit VLAN lists, unused native VLAN 999, root guard. |
 | Management | SSH only, and only from the SOC subnet. 2048-bit SSH keys. TACACS+ with a local break-glass account. Firewalls have their own credentials. Two wrong passwords end a session, and three within a minute lock logins for two minutes on routers and core switches. |
 | Monitoring | Routers and switches send logs to a central server. Routers and core switches report every login, failed login and lockout. Authenticated NTP keeps clocks in step. |
@@ -36,11 +37,20 @@
 
 `python tools/verify_policy.py` checks this matrix, the link keys and the hardening of every device against the configuration files. GitHub runs it on every push.
 
-## If an HQ WAN router fails
+## If an HQ router or firewall fails
 
-`HQ-RTR-01` carries all WAN traffic. `HQ-RTR-02` has its own links to Sentinel and Raptor and its own firewall port, `wan2`. Its routes to HQ and the Internet use distance 200, so it stays silent while it can hear `HQ-RTR-01`. When `HQ-RTR-01` disappears, `HQ-RTR-02` starts advertising HQ and the firewall switches to its own backup routes. Bases without a direct link to it go through Sentinel or Raptor.
+Normally everything uses `HQ-RTR-01` and `HQ-FW-01`. The standby devices take over, and hand back, without any action.
 
-Both firewall ports have the same access list.
+| Failure | What happens |
+|---|---|
+| `HQ-RTR-01` | `HQ-RTR-02` always advertises HQ, but with a worse OSPF metric (100). Once `HQ-RTR-01` is gone, sites use it. |
+| `HQ-FW-01` | `HQ-CORE-01` and `HQ-RTR-02` each hold a backup route to the failed firewall's address that leads to `HQ-FW-02`. Every route that pointed at the old firewall follows it. `HQ-RTR-01` passes its traffic to `HQ-RTR-02`. |
+
+All three paths have the same access list, and the checker tests each one.
+
+`HQ-FW-02` does not share live sessions with `HQ-FW-01`, so open connections must be started again. The public website is attached to `HQ-FW-01` only and goes offline with it.
+
+If a base stays cut off after a router returns, its router is holding an old encryption key. On that base's router, enter `interface Serial0/0/0`, `no crypto map`, then `crypto map CM-HQ`. This was needed once, after several outages in a row.
 
 ## Packet Tracer workarounds
 
@@ -52,19 +62,22 @@ These rules exist because the simulated ASA behaves differently from real hardwa
 4. **DMZ-IN allows replies from ports 80 and 443** for the same reason as 2. Replies to internal networks stay blocked, which is why only HQ users can open the public site from inside: allowing other sites would let a compromised web server start connections inward.
 5. **HQ-RTR-02 translates Internet traffic before the firewall.** The simulated ASA uses only the first NAT rule for a subnet and ignores `(any,outside)`, so it cannot translate a site from two interfaces. Isolated units are left out, so the firewall still sees and blocks their real addresses. On real hardware, use one `(any,outside)` rule instead.
 6. **Firewall interface names must not be prefixes of each other.** With `wan` and `wan2`, every `wan` command was applied to `wan2`, which left a port with no access list. They are named `wan1` and `wan2`, and the checker tests for this.
+7. **Both HQ routers use the same MAC address towards HQ-FW-01.** The simulated ASA remembers which MAC address each remote PC was behind and has no command to clear that. Without a shared address, it kept sending replies to `HQ-RTR-02` after `HQ-RTR-01` returned, and traffic stayed dead.
+8. **Backup routes point at the next hop, not at a port.** Packet Tracer refuses a route with both a port and a distance, and a route with only a port makes it ask the firewall for addresses the firewall will not answer for.
 
 ## Known limits
 
-- **Traffic does not recover by itself when a failed router or link comes back.** Packet Tracer's IPsec does not rebuild the tunnel, and has no dead peer detection. Shorter key lifetimes, resetting the port and rebooting both routers did not help. Close the file without saving and open it again. On real hardware, enable `crypto isakmp keepalive`.
-- **ARP inspection does nothing in Packet Tracer 9.0.1.** A PC with a hand-set address still reached its gateway, here and in Cisco's own sample file. The setting is kept for real switches.
+- **ARP inspection does nothing in Packet Tracer 9.0.1**, here and in Cisco's own sample file, on both the 2960 and the 3560. The core switch refuses hand-set addresses outside the DHCP range, but a PC could still take an unused address inside it, or disturb PCs in its own VLAN. The setting is kept for real switches.
 - **Firewalls send no logs.** The simulated ASA has no logging command. On real hardware, use `logging host`, because firewall logs are the most useful ones.
 - **Access switches have no login lockout.** The simulated 2960 does not support it. They still accept SSH from the SOC only.
+- **802.1X runs at HQ only.** At a base, a login would depend on the link to HQ, so PCs could be locked out whenever that link is down. Real sites keep a local RADIUS server.
 - Packet Tracer supports at most DH group 5, and SHA-1 here. Both are dated: use IKEv2, SHA-256 and group 14 or higher on real equipment.
 - Core switch ACLs are stateless. They accept TCP packets marked as replies, but only to internal networks, so isolated units cannot use them to leak data to the Internet.
-- There is no intrusion detection or prevention.
+- There is no intrusion detection or prevention. Packet Tracer routers have a basic IPS, which was not added.
 - The firewalls use local accounts, not TACACS+.
 - Every router and switch shares one enable password and one break-glass account.
 - OSPF uses MD5, and OSPF packets themselves travel outside IPsec. They are authenticated, not encrypted.
-- Each site has a single firewall, router and core switch, so a failure there takes that site down. Redundancy covers the WAN links and the HQ WAN router only. HQ-FW-01 and HQ-CORE-01 are the most important single points left: Packet Tracer does not support firewall failover pairs.
+- HQ-CORE-01 is the most important single point left. Each base also has one firewall, router and core switch, so a failure there takes that base down.
+- Failover covers a device that is completely down. If only the cable between HQ-FW-01 and HQ-CORE-01 breaks, the routers still send traffic to HQ-FW-01.
 - A base reaches the Internet through HQ, so it loses Internet if HQ is down.
 - FTP, HTTP and POP3 are clear text inside the LAN. They are encrypted between sites.

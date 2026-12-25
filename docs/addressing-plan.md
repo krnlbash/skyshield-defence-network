@@ -2,6 +2,7 @@
 
 The second octet is the site and the third is the VLAN, so `10.30.20.x` is always Sentinel, flight operations.
 Hosts get addresses by DHCP from their own site's core switch, so a base keeps working if it loses HQ. Servers are static.
+DHCP hands out `.5` to `.15` (`.5` to `.14` in a /28), and the core switch refuses any other source address. Guest Wi-Fi uses its whole subnet.
 
 ## HQ - Citadel Air Headquarters (`10.10.0.0/16`)
 
@@ -15,8 +16,8 @@ Hosts get addresses by DHCP from their own site's core switch, so a base keeps w
 | 60 | SOC | 10.10.60.0/28 | 10.10.60.1 |
 | 70 | WELFARE-WIFI | 10.10.70.0/25 | 10.10.70.1 |
 | 99 | MGMT | 10.10.99.0/28 | 10.10.99.1 |
-| - | Core to firewall | 10.10.254.0/30 | |
-| - | Firewall to WAN routers | see below | |
+| - | HQ-CORE-01 to HQ-FW-01 | 10.10.254.0/30 | |
+| - | Other HQ links | see below | |
 
 ## FAB - Falcon Air Base (`10.20.0.0/16`)
 
@@ -89,20 +90,26 @@ Hosts get addresses by DHCP from their own site's core switch, so a base keeps w
 | HQ-SRV-MAIL | 10.10.50.11 | SMTP, POP3 |
 | HQ-SRV-FILES | 10.10.50.12 | FTP |
 | HQ-SRV-AAA | 10.10.50.13 | TACACS+, NTP, Syslog |
+| HQ-SRV-NAC | 10.10.50.14 | RADIUS for 802.1X port login |
 | DMZ-PUBLIC-WEB | 172.16.10.10 (public 203.0.113.3) | HTTP, HTTPS |
 | INET-SRV | 198.51.100.10 | Simulated Internet web and DNS |
 | THREAT-PC | 198.51.100.66 | Simulated attacker |
 
-## HQ WAN routers
+## HQ firewalls and WAN routers
 
 | Link | Subnet | First end | Second end |
 |---|---|---|---|
 | HQ-FW-01 (wan1) - HQ-RTR-01 | 10.10.254.4/30 | .5 | .6 |
 | HQ-FW-01 (wan2) - HQ-RTR-02 | 10.10.254.8/30 | .9 | .10 |
 | HQ-RTR-01 - HQ-RTR-02 | 10.10.254.12/30 | .13 | .14 |
+| HQ-CORE-01 - HQ-FW-02 (inside) | 10.10.254.16/30 | .17 | .18 |
+| HQ-FW-02 (wan) - HQ-RTR-02 | 10.10.254.20/30 | .21 | .22 |
+| ISP - HQ-FW-01 (outside) | 203.0.113.0/29 | .1 | .2 |
+| ISP - HQ-FW-02 (outside) | 203.0.113.8/29 | .9 | .10 |
 
-Manage HQ-RTR-02 at `10.10.254.14`, not `.10`: replies from `.10` would return by a different path and be dropped.
-On the backup path, Internet traffic is translated to `172.31.255.1`.
+Manage HQ-RTR-02 at `10.10.254.10`, not `.14`: replies from `.14` would return by a different path and be dropped. Manage HQ-FW-02 at `10.10.254.18`.
+Both WAN routers use MAC address `0200.5ec0.0001` towards HQ-FW-01.
+Through HQ-RTR-02 and HQ-FW-01, Internet traffic is translated to `172.31.255.1`.
 
 ## Encrypted WAN links
 

@@ -12,6 +12,16 @@ These are made-up values for this simulation. Never reuse them on real equipment
 | FTP, read and write | missionfiles | `Files#Mission26` |
 | FTP, read only | readonly | `Files#Reader26` |
 
+802.1X logins are saved on the five HQ PCs, so they connect by themselves. The accounts are on HQ-SRV-NAC.
+
+| PC | Username | Password |
+|---|---|---|
+| HQ-CMD-PC | cmd.pc | `Nac#Cmd2026` |
+| HQ-OPS-PC | ops.pc | `Nac#Ops2026` |
+| HQ-INTEL-PC | intel.pc | `Nac#Intel2026` |
+| HQ-LOG-PC | log.pc | `Nac#Log2026` |
+| HQ-SOC-PC | soc.pc | `Nac#Soc2026` |
+
 Mail is already set up on HQ-CMD-PC, HQ-SOC-PC, FAB-OPS-PC, SAB-OPS-PC, ATB-OPS-PC, RAB-OPS-PC and VEC-CMD-PC.
 
 | Mailbox (@skyshield.local) | Password |

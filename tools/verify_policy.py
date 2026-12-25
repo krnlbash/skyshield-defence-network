@@ -72,7 +72,9 @@ def load():
 
 
 ACL, BIND, VLANS = load()
-WAN = "wan1"     # HQ firewall interface in use: "wan1" (HQ-RTR-01) or "wan2" (HQ-RTR-02)
+# HQ firewall and interface in use: main firewall by either WAN router, or the standby firewall
+PATHS = [("HQ-FW-01", "wan1"), ("HQ-FW-01", "wan2"), ("HQ-FW-02", "wan")]
+FW, WAN = PATHS[0]
 
 
 def consistency():
@@ -119,10 +121,12 @@ def consistency():
 
 def hardening():
     """Check the management and access-port settings every device must have."""
-    bad = []
+    bad, macs = [], set()
     for f in glob.glob(os.path.join(ROOT, "*", "*.cfg")):
         h = os.path.basename(f)[:-4]
         t = open(f, encoding="utf8").read()
+        if h in ("HQ-RTR-01", "HQ-RTR-02"):
+            macs.add((re.search(r"^ mac-address (\S+)", t, re.M) or [None, h])[1])
         need = lambda rx, what: None if re.search(rx, t, re.M) else bad.append(f"{h}: {what}")
         if h.startswith("ISP"):
             continue   # the simulated Internet provider is outside our control
@@ -149,6 +153,10 @@ def hardening():
             user = "switchport mode access" in body and " shutdown\n" not in body.replace("violation shutdown\n", "")
             if user and not ("switchport port-security\n" in body and "bpduguard enable" in body):
                 bad.append(f"{h}: {name} is a live access port without port security or BPDU guard")
+            if h == "HQ-ACC-01" and user and "vlan 70\n" not in body and "authentication port-control auto" not in body:
+                bad.append(f"{h}: {name} does not ask for an 802.1X login")
+    if len(macs) != 1:
+        bad.append("HQ-RTR-01 and HQ-RTR-02 must share one MAC address, or HQ-FW-01 loses them after a failover")
     return bad
 
 
@@ -186,14 +194,14 @@ def site(a):
 def oneway(p, stateful):
     (ss, sv), (ds, dv) = site(p[1]), site(p[3])
     if ss in ("INET", "DMZ"):
-        if not stateful and not hit("HQ-FW-01", "outside" if ss == "INET" else "dmz", p):
+        if not stateful and not hit(FW, "outside" if ss == "INET" else "dmz", p):
             return False
     else:
         if not hit(f"{ss}-CORE-01", f"Vlan{sv}", p):
             return False
         if ss == ds:
             return True
-        if ss != "HQ" and ds in ("HQ", "DMZ", "INET") and not stateful and not hit("HQ-FW-01", WAN, p):
+        if ss != "HQ" and ds in ("HQ", "DMZ", "INET") and not stateful and not hit(FW, WAN, p):
             return False
     if ds in ("INET", "DMZ", "WAN", "HQ"):
         return True
@@ -272,32 +280,38 @@ def check():
         if ra != "SOC":
             expect(not flow(H[a], "172.16.10.10", "tcp", 22), f"{a[0]}/{ra} -> DMZ server SSH: should be denied")
             web = inet and ra != "WELFARE-WIFI" and a[0] == "HQ"
-            expect(flow(H[a], "172.16.10.10", "tcp", 80) == web, f"{a[0]}/{ra} -> DMZ web: expected {web}")
+            if FW == "HQ-FW-01":   # the public server hangs off the main firewall only
+                expect(flow(H[a], "172.16.10.10", "tcp", 80) == web, f"{a[0]}/{ra} -> DMZ web: expected {web}")
             expect(not reach(H[a], "172.31.0.1"), f"{a[0]}/{ra} -> WAN router links: should be denied")
         if ra not in ("SOC", "COMMAND", "WELFARE-WIFI") and not inet:
             leak = [k for k in ("icmp", "tcp") if oneway((k, H[a], 80 if k == "tcp" else 0, "198.51.100.10", 4000, "reply"), False)]
             expect(not leak, f"{a[0]}/{ra} -> Internet with forged reply packets: {leak}")
-    for dst in ("10.20.254.6", "10.20.99.2", "172.31.0.2", "10.10.254.6", "10.10.254.14"):   # devices to AAA, as the HQ firewall sees them
+    for dst in ("10.20.254.6", "10.20.99.2", "172.31.0.2", "10.10.254.6", "10.10.254.14", "10.10.254.22"):   # devices to AAA, as the HQ firewall sees them
         for proto, port in (("tcp", 49), ("udp", 123), ("udp", 514)):
-            expect(hit("HQ-FW-01", WAN, (proto, dst, 40000, SERVERS["aaa"], port, "first")), f"{dst} -> AAA {port}: should be allowed")
+            expect(hit(FW, WAN, (proto, dst, 40000, SERVERS["aaa"], port, "first")), f"{dst} -> AAA {port}: should be allowed")
             if proto == "tcp" or port == 123:
                 expect(hit("HQ-CORE-01", "Vlan50", (proto, SERVERS["aaa"], port, dst, 40000, "reply")), f"AAA {port} reply -> {dst}: should be allowed")
-    expect(not hit("HQ-FW-01", WAN, ("tcp", "10.20.20.9", 40000, SERVERS["aaa"], 49, "first")), "User PC -> TACACS+: HQ firewall should deny")
+    expect(not hit(FW, WAN, ("tcp", "10.20.20.9", 40000, SERVERS["aaa"], 49, "first")), "User PC -> TACACS+: HQ firewall should deny")
     for k, h in H.items():
         expect(not reach("198.51.100.66", h), f"Internet -> {k}: should be denied")
-        expect(not reach("172.16.10.10", h), f"DMZ -> {k}: should be denied")
-    expect(flow("198.51.100.66", "172.16.10.10", "tcp", 80), "Internet -> public web: should be allowed")
+        if FW == "HQ-FW-01":
+            expect(not reach("172.16.10.10", h), f"DMZ -> {k}: should be denied")
+        if role(k) != "WELFARE-WIFI" and VLANS[k][1].prefixlen < 28:   # .20 is never handed out by DHCP
+            fake = str(VLANS[k][1].network_address + 20)
+            expect(not any(reach(fake, H[b]) for b in VLANS if b != k) and not reach(fake, "198.51.100.10"), f"{k}: an address outside the DHCP range should be refused")
+    if FW == "HQ-FW-01":
+        expect(flow("198.51.100.66", "172.16.10.10", "tcp", 80), "Internet -> public web: should be allowed")
     expect(not flow("198.51.100.66", "172.16.10.10", "tcp", 22), "Internet -> DMZ SSH: should be denied")
     return bad
 
 
 def main():
-    global WAN
+    global FW, WAN
     bad, links = consistency()
     bad += hardening()
-    for WAN in ("wan1", "wan2"):
-        bad += [f"via {WAN}: {b}" for b in check()]
-    print(f"{len(VLANS)} VLANs on both HQ paths and {links} encrypted links checked: {len(bad)} problem(s)")
+    for FW, WAN in PATHS:
+        bad += [f"via {FW} {WAN}: {b}" for b in check()]
+    print(f"{len(VLANS)} VLANs on all {len(PATHS)} HQ paths and {links} encrypted links checked: {len(bad)} problem(s)")
     for b in bad:
         print("  " + b)
     return bool(bad)
