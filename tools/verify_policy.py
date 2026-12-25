@@ -72,9 +72,9 @@ def load():
 
 
 ACL, BIND, VLANS = load()
-# HQ firewall and interface in use: main firewall by either WAN router, or the standby firewall
-PATHS = [("HQ-FW-01", "wan1"), ("HQ-FW-01", "wan2"), ("HQ-FW-02", "wan")]
-FW, WAN = PATHS[0]
+# HQ firewall, its WAN interface, and the HQ core switch in use, with every combination of main and standby
+PATHS = [(f, w, c) for c in ("HQ-CORE-01", "HQ-CORE-02") for f, w in (("HQ-FW-01", "wan1"), ("HQ-FW-01", "wan2"), ("HQ-FW-02", "wan"))]
+FW, WAN, CORE = PATHS[0]
 
 
 def consistency():
@@ -97,12 +97,18 @@ def consistency():
         names = re.findall(r"^ nameif (\S+)", t, re.M)
         bad += [f"{h}: interface name {a} is a prefix of {b}, so Packet Tracer applies its commands to {b}"
                 for a in names for b in names if a != b and b.startswith(a)]
-        bad += [f"{h}: firewall interface {n} has no access list" for n in names if n != "inside" and (h, n) not in BIND]
+        bad += [f"{h}: firewall interface {n} has no access list" for n in names if n not in ("inside", "core2") and (h, n) not in BIND]
         if "switchport" in t:
             vl = set(re.findall(r"^vlan (\d+)", t, re.M))
             for v in set(re.findall(r"(?:access|native) vlan (\d+)", t)) | {v for l in re.findall(r"allowed vlan (\S+)", t) for v in l.split(",")}:
                 if v not in vl:
                     bad.append(f"{h}: VLAN {v} used but not created")
+    for f in glob.glob(os.path.join(ROOT, "*", "*-RTR-0?.cfg")):
+        h = os.path.basename(f)[:-4]
+        for peer, src in re.findall(r"^ip access-list extended VPN-(\S+)\n permit ip (\S+)", open(f, encoding="utf8").read(), re.M):
+            if h.startswith("HQ-") or peer in ("HQ", "H2"):
+                if (src == "any") != h.startswith("HQ-"):
+                    bad.append(f"{h}: the first rule of VPN-{peer} must cover HQ and Internet traffic together, or Internet access can fail after a failover")
     for net, e in ends.items():
         if len(e) != 2:
             bad.append(f"{net}: expected two ends, found {[x[0] for x in e]}")
@@ -121,19 +127,23 @@ def consistency():
 
 def hardening():
     """Check the management and access-port settings every device must have."""
-    bad, macs = [], set()
+    bad, macs, hsrp = [], {"RTR": set(), "CORE": set()}, {}
     for f in glob.glob(os.path.join(ROOT, "*", "*.cfg")):
         h = os.path.basename(f)[:-4]
         t = open(f, encoding="utf8").read()
-        if h in ("HQ-RTR-01", "HQ-RTR-02"):
-            macs.add((re.search(r"^ mac-address (\S+)", t, re.M) or [None, h])[1])
+        if m := re.match(r"HQ-(RTR|CORE)-", h):
+            macs[m[1]].add((re.search(r"^ mac-address (\S+)", t, re.M) or [None, h])[1])
+        if h.startswith("HQ-CORE"):
+            hsrp[h] = re.findall(r"^interface (Vlan\d+)\n(?: .*\n)*? standby \d+ ip (\S+)", t, re.M)
+            pools = re.findall(r"^ip dhcp excluded-address (\S+) (\S+)", t, re.M)
+            hsrp[h, "dhcp"] = [(val(a), val(b)) for a, b in pools]
         need = lambda rx, what: None if re.search(rx, t, re.M) else bad.append(f"{h}: {what}")
         if h.startswith("ISP"):
             continue   # the simulated Internet provider is outside our control
         if t.startswith("ASA") or "ASA Version" in t:
             need(r"^ssh 10\.10\.60\.0 255\.255\.255\.240 ", "SSH is not limited to the SOC")
             need(r"^ntp authenticate", "NTP is not authenticated")
-            if len(re.findall(r"^ssh \d", t, re.M)) != 1 or re.search(r"^telnet \d", t, re.M):
+            if any(not l.startswith("ssh 10.10.60.0 255.255.255.240 ") for l in re.findall(r"^ssh \d.*", t, re.M)) or re.search(r"^telnet \d", t, re.M):
                 bad.append(f"{h}: management is open to more than the SOC")
             continue
         need(r"^enable secret", "no enable secret")
@@ -155,8 +165,19 @@ def hardening():
                 bad.append(f"{h}: {name} is a live access port without port security or BPDU guard")
             if h == "HQ-ACC-01" and user and "vlan 70\n" not in body and "authentication port-control auto" not in body:
                 bad.append(f"{h}: {name} does not ask for an 802.1X login")
-    if len(macs) != 1:
-        bad.append("HQ-RTR-01 and HQ-RTR-02 must share one MAC address, or HQ-FW-01 loses them after a failover")
+    for k, m in macs.items():
+        if len(m) != 1:
+            bad.append(f"HQ-{k}-01 and HQ-{k}-02 must share one MAC address, or HQ-FW-01 loses them after a failover")
+    for (s, v), (_, n) in VLANS.items():
+        if s != "HQ":
+            continue
+        for h in ("HQ-CORE-01", "HQ-CORE-02"):
+            if (f"Vlan{v}", str(n.network_address + 1)) not in hsrp[h]:
+                bad.append(f"{h}: VLAN {v} does not share its gateway address with the other core switch")
+        if v not in (50, 99):
+            free = [{a for a in map(val, n.hosts()) if not any(x <= a <= y for x, y in hsrp[h, "dhcp"])} for h in ("HQ-CORE-01", "HQ-CORE-02")]
+            if free[0] & free[1] or not all(free):
+                bad.append(f"HQ VLAN {v}: the two core switches could hand out the same address")
     return bad
 
 
@@ -197,7 +218,7 @@ def oneway(p, stateful):
         if not stateful and not hit(FW, "outside" if ss == "INET" else "dmz", p):
             return False
     else:
-        if not hit(f"{ss}-CORE-01", f"Vlan{sv}", p):
+        if not hit(CORE if ss == "HQ" else f"{ss}-CORE-01", f"Vlan{sv}", p):
             return False
         if ss == ds:
             return True
@@ -290,7 +311,7 @@ def check():
         for proto, port in (("tcp", 49), ("udp", 123), ("udp", 514)):
             expect(hit(FW, WAN, (proto, dst, 40000, SERVERS["aaa"], port, "first")), f"{dst} -> AAA {port}: should be allowed")
             if proto == "tcp" or port == 123:
-                expect(hit("HQ-CORE-01", "Vlan50", (proto, SERVERS["aaa"], port, dst, 40000, "reply")), f"AAA {port} reply -> {dst}: should be allowed")
+                expect(hit(CORE, "Vlan50", (proto, SERVERS["aaa"], port, dst, 40000, "reply")), f"AAA {port} reply -> {dst}: should be allowed")
     expect(not hit(FW, WAN, ("tcp", "10.20.20.9", 40000, SERVERS["aaa"], 49, "first")), "User PC -> TACACS+: HQ firewall should deny")
     for k, h in H.items():
         expect(not reach("198.51.100.66", h), f"Internet -> {k}: should be denied")
@@ -306,11 +327,11 @@ def check():
 
 
 def main():
-    global FW, WAN
+    global FW, WAN, CORE
     bad, links = consistency()
     bad += hardening()
-    for FW, WAN in PATHS:
-        bad += [f"via {FW} {WAN}: {b}" for b in check()]
+    for FW, WAN, CORE in PATHS:
+        bad += [f"via {CORE} {FW} {WAN}: {b}" for b in check()]
     print(f"{len(VLANS)} VLANs on all {len(PATHS)} HQ paths and {links} encrypted links checked: {len(bad)} problem(s)")
     for b in bad:
         print("  " + b)

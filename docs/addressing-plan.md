@@ -3,6 +3,7 @@
 The second octet is the site and the third is the VLAN, so `10.30.20.x` is always Sentinel, flight operations.
 Hosts get addresses by DHCP from their own site's core switch, so a base keeps working if it loses HQ. Servers are static.
 DHCP hands out `.5` to `.15` (`.5` to `.14` in a /28), and the core switch refuses any other source address. Guest Wi-Fi uses its whole subnet.
+At HQ the two core switches split each range: `HQ-CORE-01` hands out `.5` to `.9` (guests `.5` to `.63`) and `HQ-CORE-02` the rest. A PC takes whichever offer arrives first, so check its address with `ipconfig`.
 
 ## HQ - Citadel Air Headquarters (`10.10.0.0/16`)
 
@@ -16,8 +17,9 @@ DHCP hands out `.5` to `.15` (`.5` to `.14` in a /28), and the core switch refus
 | 60 | SOC | 10.10.60.0/28 | 10.10.60.1 |
 | 70 | WELFARE-WIFI | 10.10.70.0/25 | 10.10.70.1 |
 | 99 | MGMT | 10.10.99.0/28 | 10.10.99.1 |
-| - | HQ-CORE-01 to HQ-FW-01 | 10.10.254.0/30 | |
-| - | Other HQ links | see below | |
+| - | HQ links | see below | |
+
+The two core switches share each gateway address with HSRP. Their own addresses are `.2` (`HQ-CORE-01`) and `.3` (`HQ-CORE-02`), or `.4` and `.5` in VLAN 99. From the SOC, manage them at `10.10.60.2` and `10.10.60.3`.
 
 ## FAB - Falcon Air Base (`10.20.0.0/16`)
 
@@ -95,20 +97,23 @@ DHCP hands out `.5` to `.15` (`.5` to `.14` in a /28), and the core switch refus
 | INET-SRV | 198.51.100.10 | Simulated Internet web and DNS |
 | THREAT-PC | 198.51.100.66 | Simulated attacker |
 
-## HQ firewalls and WAN routers
+## HQ core switches, firewalls and WAN routers
 
 | Link | Subnet | First end | Second end |
 |---|---|---|---|
+| HQ-CORE-01 - HQ-FW-01 (inside) | 10.10.254.0/30 | .1 | .2 |
 | HQ-FW-01 (wan1) - HQ-RTR-01 | 10.10.254.4/30 | .5 | .6 |
 | HQ-FW-01 (wan2) - HQ-RTR-02 | 10.10.254.8/30 | .9 | .10 |
 | HQ-RTR-01 - HQ-RTR-02 | 10.10.254.12/30 | .13 | .14 |
-| HQ-CORE-01 - HQ-FW-02 (inside) | 10.10.254.16/30 | .17 | .18 |
+| HQ-CORE-02 - HQ-FW-02 (inside) | 10.10.254.16/30 | .17 | .18 |
 | HQ-FW-02 (wan) - HQ-RTR-02 | 10.10.254.20/30 | .21 | .22 |
+| HQ-CORE-01 - HQ-CORE-02 | 10.10.254.24/30 | .25 | .26 |
+| HQ-CORE-02 - HQ-FW-01 (core2) | 10.10.254.28/30 | .29 | .30 |
 | ISP - HQ-FW-01 (outside) | 203.0.113.0/29 | .1 | .2 |
 | ISP - HQ-FW-02 (outside) | 203.0.113.8/29 | .9 | .10 |
 
 Manage HQ-RTR-02 at `10.10.254.10`, not `.14`: replies from `.14` would return by a different path and be dropped. Manage HQ-FW-02 at `10.10.254.18`.
-Both WAN routers use MAC address `0200.5ec0.0001` towards HQ-FW-01.
+Both WAN routers use MAC address `0200.5ec0.0001` towards HQ-FW-01, and both core switches use `0200.5ec0.0002`.
 Through HQ-RTR-02 and HQ-FW-01, Internet traffic is translated to `172.31.255.1`.
 
 ## Encrypted WAN links

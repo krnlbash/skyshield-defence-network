@@ -37,16 +37,17 @@
 
 `python tools/verify_policy.py` checks this matrix, the link keys and the hardening of every device against the configuration files. GitHub runs it on every push.
 
-## If an HQ router or firewall fails
+## If an HQ router, firewall or core switch fails
 
-Normally everything uses `HQ-RTR-01` and `HQ-FW-01`. The standby devices take over, and hand back, without any action.
+Normally everything uses `HQ-RTR-01`, `HQ-FW-01` and `HQ-CORE-01`. The standby devices take over, and hand back, without any action.
 
 | Failure | What happens |
 |---|---|
 | `HQ-RTR-01` | `HQ-RTR-02` always advertises HQ, but with a worse OSPF metric (100). Once `HQ-RTR-01` is gone, sites use it. |
-| `HQ-FW-01` | `HQ-CORE-01` and `HQ-RTR-02` each hold a backup route to the failed firewall's address that leads to `HQ-FW-02`. Every route that pointed at the old firewall follows it. `HQ-RTR-01` passes its traffic to `HQ-RTR-02`. |
+| `HQ-CORE-01` | `HQ-CORE-02` takes over the shared gateway address of every VLAN (HSRP), so PCs change nothing. It also hands out addresses from its own half of each range. It sends Internet traffic through `HQ-FW-02`, and traffic to other sites through `HQ-FW-01`. |
+| `HQ-FW-01` | Both core switches and `HQ-RTR-02` hold a backup route to the failed firewall's address that leads to `HQ-FW-02`. Every route that pointed at the old firewall follows it. `HQ-RTR-01` passes its traffic to `HQ-RTR-02`. |
 
-All three paths have the same access list, and the checker tests each one.
+HQ traffic can take six paths: either core switch, combined with either router through `HQ-FW-01`, or with `HQ-FW-02`. Each firewall port and both core switches apply the same rules, and the checker tests all six.
 
 `HQ-FW-02` does not share live sessions with `HQ-FW-01`, so open connections must be started again. The public website is attached to `HQ-FW-01` only and goes offline with it.
 
@@ -62,8 +63,9 @@ These rules exist because the simulated ASA behaves differently from real hardwa
 4. **DMZ-IN allows replies from ports 80 and 443** for the same reason as 2. Replies to internal networks stay blocked, which is why only HQ users can open the public site from inside: allowing other sites would let a compromised web server start connections inward.
 5. **HQ-RTR-02 translates Internet traffic before the firewall.** The simulated ASA uses only the first NAT rule for a subnet and ignores `(any,outside)`, so it cannot translate a site from two interfaces. Isolated units are left out, so the firewall still sees and blocks their real addresses. On real hardware, use one `(any,outside)` rule instead.
 6. **Firewall interface names must not be prefixes of each other.** With `wan` and `wan2`, every `wan` command was applied to `wan2`, which left a port with no access list. They are named `wan1` and `wan2`, and the checker tests for this.
-7. **Both HQ routers use the same MAC address towards HQ-FW-01.** The simulated ASA remembers which MAC address each remote PC was behind and has no command to clear that. Without a shared address, it kept sending replies to `HQ-RTR-02` after `HQ-RTR-01` returned, and traffic stayed dead.
+7. **Both HQ routers use the same MAC address towards HQ-FW-01.** The simulated ASA remembers which MAC address each remote PC was behind and has no command to clear that. Without a shared address, it kept sending replies to `HQ-RTR-02` after `HQ-RTR-01` returned, and traffic stayed dead. The two core switches share one for the same reason.
 8. **Backup routes point at the next hop, not at a port.** Packet Tracer refuses a route with both a port and a distance, and a route with only a port makes it ask the firewall for addresses the firewall will not answer for.
+9. **HQ and Internet traffic share one IPsec agreement.** Each link has two encryption rules. The first rule used to match only HQ traffic, so Internet traffic needed a second agreement on the same link. After a failover that one sometimes never completed, and the bases lost the Internet while HQ still answered. The end farther from HQ now lists its outbound rule first, which covers both.
 
 ## Known limits
 
@@ -77,7 +79,7 @@ These rules exist because the simulated ASA behaves differently from real hardwa
 - The firewalls use local accounts, not TACACS+.
 - Every router and switch shares one enable password and one break-glass account.
 - OSPF uses MD5, and OSPF packets themselves travel outside IPsec. They are authenticated, not encrypted.
-- HQ-CORE-01 is the most important single point left. Each base also has one firewall, router and core switch, so a failure there takes that base down.
-- Failover covers a device that is completely down. If only the cable between HQ-FW-01 and HQ-CORE-01 breaks, the routers still send traffic to HQ-FW-01.
+- `HQ-ACC-01` and `HQ-SRV-SW-01` are the single points left at HQ: every HQ PC and every server hangs off one of them. Each base also has one firewall, router and core switch, so a failure there takes that base down.
+- Only the failure of a whole HQ device was tested, not of single cables inside HQ.
 - A base reaches the Internet through HQ, so it loses Internet if HQ is down.
 - FTP, HTTP and POP3 are clear text inside the LAN. They are encrypted between sites.

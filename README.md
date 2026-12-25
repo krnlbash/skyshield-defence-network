@@ -6,7 +6,7 @@
 
 A network for a made-up air force, built in Cisco Packet Tracer 9.0.1. It has a headquarters and five sites joined by an encrypted WAN, with a firewall at each one.
 
-It's a simulation, not a real deployment, and every name and site in it is fictional. All 31 live tests pass. Two of them failed at first, and how they were fixed is written up in the [project report](docs/SKYSHIELD-Project-Report.pdf). What Packet Tracer still can't do is listed in the [security design](docs/security-design.md#known-limits).
+It's a simulation, not a real deployment, and every name and site in it is fictional. All 36 live tests pass. Three of them failed at first, and how they were fixed is written up in the [project report](docs/SKYSHIELD-Project-Report.pdf). What Packet Tracer still can't do is listed in the [security design](docs/security-design.md#known-limits).
 
 ![Topology](docs/images/topology.png)
 
@@ -25,7 +25,7 @@ It's a simulation, not a real deployment, and every name and site in it is ficti
 
 - Seven Cisco ASA 5506-X firewalls, one at each site plus a standby at HQ, and a separate DMZ
 - IPsec AES-256 on all 11 WAN links, with automatic rerouting over OSPF
-- A standby router and a standby firewall at HQ, which take over and hand back by themselves
+- A standby router, firewall and core switch at HQ, which take over and hand back by themselves
 - A VLAN per role, with default-deny rules for sensitive units
 - SSH from the security operations centre only, with TACACS+, syslog and authenticated NTP
 - Login lockout on routers and core switches, with failed logins sent to the central log
